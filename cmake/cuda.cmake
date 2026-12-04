@@ -15,6 +15,13 @@ if (HAVE_HIP)
   # the host GPU(s) and errors if none is found (no-GPU build host sets the arch).
   enable_language(HIP)
 
+  # Record the ROCm version next to the Python extension: the package then loads
+  # the HIP runtime from the ROCm Python packages and the wheel requires them.
+  if (EXISTS "${CMAKE_HIP_COMPILER_ROCM_ROOT}/.info/version")
+    file(STRINGS "${CMAKE_HIP_COMPILER_ROCM_ROOT}/.info/version" CB_ROCM_VERSION LIMIT_COUNT 1)
+    file(WRITE ${PROJECT_BINARY_DIR}/catboost/python-package/catboost/_rocm_build.txt "${CB_ROCM_VERSION}\n")
+  endif()
+
   include(global_flags)
   include(common)
 

@@ -1,3 +1,16 @@
+import os as _os
+
+# A HIP build loads the HIP runtime from the ROCm Python packages when they are installed.
+if _os.path.exists(_os.path.join(_os.path.dirname(__file__), '_rocm_build.txt')):
+    try:
+        import rocm_sdk as _rocm_sdk
+    except ImportError:
+        pass
+    else:
+        _rocm_sdk.initialize_process(preload_shortnames=['amdhip64'])
+        del _rocm_sdk
+del _os
+
 from .core import (
     FeaturesData, EFstrType, EShapCalcType, EFeaturesSelectionAlgorithm, EFeaturesSelectionGrouping,
     Pool, CatBoost, CatBoostClassifier, CatBoostRegressor, CatBoostRanker, CatBoostError, cv, sample_gaussian_process, train,

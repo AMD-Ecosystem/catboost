@@ -25,6 +25,7 @@ from wheel.bdist_wheel import bdist_wheel as _bdist_wheel
 
 SETUP_DIR = os.path.abspath(os.path.dirname(__file__))
 PKG_INFO = 'PKG-INFO'
+ROCM_BUILD_MARKER = '_rocm_build.txt'
 EXT_SRC = 'catboost_all_src'
 
 
@@ -225,6 +226,27 @@ def get_catboost_version():
     with open(version_py) as f:
         exec(compile(f.read(), version_py, "exec"), globals(), d)
     return d['VERSION']
+
+
+def get_rocm_requirements(argv):
+    """
+    A HIP build writes the ROCm version it was built with next to _catboost.
+    The package then needs the ROCm runtime from the matching ROCm Python packages.
+    """
+    build_dir = None
+    for i, arg in enumerate(argv):
+        if arg.startswith('--prebuilt-extensions-build-root-dir='):
+            build_dir = arg.split('=', 1)[1]
+        elif arg == '--prebuilt-extensions-build-root-dir' and i + 1 < len(argv):
+            build_dir = argv[i + 1]
+    if build_dir is None:
+        return []
+    marker = os.path.join(build_dir, 'catboost', 'python-package', 'catboost', ROCM_BUILD_MARKER)
+    if not os.path.exists(marker):
+        return []
+    with open(marker) as f:
+        major, minor = f.read().strip().split('.')[:2]
+    return [f'rocm (>={major}.{minor}, <{major}.{int(minor) + 1})']
 
 
 class OptionsHelper(object):
@@ -515,6 +537,10 @@ class build_ext(_build_ext):
             )
             copy_file(src, dst, verbose=verbose, dry_run=dry_run)
 
+            rocm_marker = os.path.join(build_dir, ext.cmake_build_sub_path, ROCM_BUILD_MARKER)
+            if os.path.exists(rocm_marker):
+                copy_file(rocm_marker, os.path.join(os.path.dirname(dst), ROCM_BUILD_MARKER), verbose=verbose, dry_run=dry_run)
+
 
 # does not add '.exe' to the command on Windows unlike standard 'spawn' from distutils
 # and requires 'shell=True'
@@ -792,7 +818,7 @@ if __name__ == '__main__':
             'scipy',
             'plotly',
             'six',
-        ],
+        ] + get_rocm_requirements(sys.argv),
         zip_safe=False,
         setup_requires=setup_requires,
     )
