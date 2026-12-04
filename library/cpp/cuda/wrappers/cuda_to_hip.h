@@ -55,6 +55,14 @@ __device__ inline void* operator new(size_t, void* p) noexcept { return p; }
 __device__ inline void* operator new[](size_t, void* p) noexcept { return p; }
 __device__ inline void operator delete(void*, void*) noexcept {}
 __device__ inline void operator delete[](void*, void*) noexcept {}
+
+// Clang also parses unannotated lambdas in host code compiled as HIP for the
+// device, where HIP declares std::isnan only for float and double, so a lambda
+// testing a long double (UNIT_ASSERT_DOUBLES_EQUAL in a ParallelFor body) is an
+// ambiguous call. Add the long double overload for the device pass only.
+namespace std {
+__device__ inline bool isnan(long double x) { return __builtin_isnan(x); }
+}
 #endif
 
 // CatBoost gates the cudaPointerAttributes.type field access on
