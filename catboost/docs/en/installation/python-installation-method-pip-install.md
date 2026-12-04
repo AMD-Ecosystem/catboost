@@ -32,7 +32,7 @@ To install {{ product }} from pip:
 
     {% note info %}
 
-    Wheels with GPU support for AMD GPUs using [ROCm](https://www.amd.com/en/products/software/rocm.html) (Linux x86_64 and Windows x86_64, Python 3.10 to 3.13) are published on the [{{ product }} ROCm releases page](https://github.com/AMD-Ecosystem/catboost-moat/releases). Download the wheel that matches your Python version and platform and install it together with the ROCm runtime packages it requires:
+    Wheels with GPU support for AMD GPUs using [ROCm](https://www.amd.com/en/products/software/rocm.html) (Linux x86_64 and Windows x86_64, Python 3.10 to 3.13) are published on the [{{ product }} ROCm releases page](https://github.com/AMD-Ecosystem/catboost/releases). Download the wheel that matches your Python version and platform and install it together with the ROCm runtime packages it requires:
 
     ```no-highlight
     pip install catboost-1.2.10+rocm10.2.0-<python tag>-<platform tag>.whl --extra-index-url https://stable.repo.amd.com/rocm/whl-next/
