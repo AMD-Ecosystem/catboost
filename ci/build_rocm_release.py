@@ -46,17 +46,10 @@ DLOPENED_LIBS = [
     'libhsa-amd-aqlprofile64.so.1',
 ]
 
-# License files of the ROCm components whose libraries the archive carries,
-# relative to the ROCm root; the notices file covers the third-party code in them.
-ROCM_LICENSE_FILES = [
-    'share/doc/NOTICES.txt',
-    'share/doc/hip/LICENSE.md',
-    'share/doc/rocr/LICENSE.md',
-    'share/doc/amd_comgr/LICENSE.txt',
-    'share/doc/rocprofiler-register/LICENSE.md',
-    'share/doc/hsa-amd-aqlprofile/LICENSE.md',
-    'share/doc/rocm-core/LICENSE.md',
-]
+# The ROCm components whose libraries the archive carries; their share/doc/<component>
+# directories hold the license files, and share/doc/NOTICES.txt covers the third-party
+# code in the SDK.
+ROCM_LICENSE_COMPONENTS = ['hip', 'rocr', 'amd_comgr', 'hsa-amd-aqlprofile', 'rocprofiler-register', 'rocm-core']
 
 
 def run(cmd, **kwargs):
@@ -220,10 +213,11 @@ def cli(args):
         print(f'bundled: lib/{rel}')
     licenses = os.path.join(top, 'licenses')
     os.makedirs(licenses)
-    shutil.copy2(os.path.join(SRC_ROOT, 'LICENSE'), os.path.join(licenses, 'catboost-LICENSE'))
-    for rel in ROCM_LICENSE_FILES:
-        parts = rel.split('/')
-        shutil.copy2(os.path.join(args.rocm_root, rel), os.path.join(licenses, 'rocm-' + '-'.join(parts[2:])))
+    shutil.copy2(os.path.join(SRC_ROOT, 'LICENSE'), top)
+    doc_dir = os.path.join(args.rocm_root, 'share', 'doc')
+    shutil.copy2(os.path.join(doc_dir, 'NOTICES.txt'), licenses)
+    for component in ROCM_LICENSE_COMPONENTS:
+        shutil.copytree(os.path.join(doc_dir, component), os.path.join(licenses, component))
     archive = os.path.join(args.out_dir, name + '.tar.gz')
     with tarfile.open(archive, 'w:gz') as tar:
         tar.add(top, arcname=name)
