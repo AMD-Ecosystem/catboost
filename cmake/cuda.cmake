@@ -48,7 +48,16 @@ if (HAVE_HIP)
     string(APPEND CMAKE_HIP_FLAGS " /clang:-nostdinc++")
   else()
     string(APPEND CMAKE_HIP_FLAGS " -DUSE_HIP -include ${CB_HIP_COMPAT_HEADER}")
+    # ROCm's clang driver adds its own runtime directories (and, for --hip-link,
+    # the ROCm lib directory) as RUNPATH entries. Keep the build host's absolute
+    # paths out of the shared libraries; the tools run during the build are
+    # executables that find the HIP runtime through them.
+    string(APPEND CMAKE_SHARED_LINKER_FLAGS " -fno-rtlib-add-rpath")
+    string(APPEND CMAKE_MODULE_LINKER_FLAGS " -fno-rtlib-add-rpath")
   endif()
+  # RUNPATH of the catboost executable instead of the build host's paths, e.g.
+  # $ORIGIN/lib when it is shipped together with the HIP runtime libraries.
+  set(CB_HIP_EXECUTABLE_RPATH "" CACHE STRING "RUNPATH of the catboost executable")
   # rocThrust/hipCUB require C++17+; the project is C++20 already, keep it explicit.
   string(APPEND CMAKE_HIP_FLAGS " -std=c++20")
 
