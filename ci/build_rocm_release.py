@@ -5,7 +5,7 @@
 # and the HIP runtime libraries it needs. Run from the CatBoost source tree root.
 #
 #   build_rocm_release.py configure --rocm-root <dir> --build-dir <dir> --python <python>
-#   build_rocm_release.py wheels    --build-dir <dir> --python <python>... --out-dir <dir>
+#   build_rocm_release.py wheels    --build-dir <dir> --python <python> [--python <python> ...] --out-dir <dir>
 #   build_rocm_release.py cli       --rocm-root <dir> --build-dir <dir> --out-dir <dir>
 #   build_rocm_release.py check     --plat-name <tag> <artifact>...
 #   build_rocm_release.py smoke     --archive <archive> --work-dir <dir> [--data-dir <dir>] [--reference-test-error <file>]
