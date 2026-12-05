@@ -32,6 +32,8 @@ We define **native artifacts** as build system artifacts that contain native cod
 
 It is disabled by default and can be enabled by setting `-DHAVE_HIP=ON` when calling `cmake`. Use the ROCm `clang`/`clang++` as the C, C++, and HIP compiler, and select the target GPU architectures with `-DCMAKE_HIP_ARCHITECTURES=<arch>` (for example `gfx90a` or `gfx1100`). Because {{ product }} builds against its bundled C++ standard library, the C runtime must be made explicit on the link line: also pass `-DCMAKE_C_STANDARD_LIBRARIES="-lc -lm"`, `-DCMAKE_CXX_STANDARD_LIBRARIES="-lc -lm"`, and `-DCMAKE_HIP_STANDARD_LIBRARIES="-lc -lm"`.
 
+The AMD GPU release artifacts for Linux (Python wheels for every GPU target of a ROCm release, and an archive with the `catboost` executable and the HIP runtime libraries) are built and checked with `ci/build_rocm_release.py`; its header lists the steps and their requirements.
+
 ## Targets {#targets}
 
 CMakeFiles for {{ product }} CMake projects contain different targets that correspond to native artifacts.
