@@ -228,6 +228,14 @@ def get_catboost_version():
     return d['VERSION']
 
 
+def get_rocm_revision():
+    revision_py = os.path.join('catboost', '_rocm_revision.py')
+    d = {}
+    with open(revision_py) as f:
+        exec(compile(f.read(), revision_py, "exec"), globals(), d)
+    return d['REVISION']
+
+
 def get_rocm_build_version(argv):
     """
     A HIP build writes the ROCm version it was built with next to _catboost.
@@ -261,11 +269,11 @@ def get_rocm_requirements(rocm_version):
 
 def get_package_version(rocm_version):
     """
-    A HIP build carries the ROCm release it was built with as a local version label.
+    A HIP build carries the ROCm release it was built with and the port revision as a local version label.
     """
     version = get_catboost_version()
     if rocm_version is not None:
-        version += '+rocm{}.{}'.format(*rocm_version)
+        version += '+rocm{}.{}.amd{}'.format(*rocm_version, get_rocm_revision())
     return version
 
 

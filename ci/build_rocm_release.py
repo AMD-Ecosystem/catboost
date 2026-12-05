@@ -11,8 +11,9 @@
 #   build_rocm_release.py smoke     --archive <archive> --work-dir <dir> [--data-dir <dir>] [--reference-test-error <file>]
 #
 # The ROCm release is taken from the toolchain: configure records it in the build
-# tree, the wheels carry it as a local version label (1.2.10+rocm10.2) and a
-# dependency on the matching ROCm Python packages, and the archive is named after it.
+# tree, the wheels carry it and the port revision (catboost/_rocm_revision.py) as a
+# local version label (1.2.10+rocm10.2.amd0) and a dependency on the matching ROCm
+# Python packages, and the archive is named after the same version.
 #
 # Needs: the ROCm SDK (TheRock Python packages: rocm[libraries,devel] and the
 # rocm-sdk-device-* packages of all targets), cmake < 4, ninja, conan 2 and a JDK
@@ -99,8 +100,15 @@ def catboost_version():
     return d['VERSION']
 
 
+def rocm_revision():
+    d = {}
+    with open(os.path.join(PYTHON_PACKAGE_DIR, 'catboost', '_rocm_revision.py')) as f:
+        exec(f.read(), d)
+    return d['REVISION']
+
+
 def release_version(build_dir):
-    return f'{catboost_version()}+rocm{rocm_version(build_dir)}'
+    return f'{catboost_version()}+rocm{rocm_version(build_dir)}.amd{rocm_revision()}'
 
 
 def configure(args):

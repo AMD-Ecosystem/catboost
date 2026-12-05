@@ -2,7 +2,7 @@ import os as _os
 
 # A HIP build records the ROCm release it was built with. It loads the HIP runtime
 # from the ROCm Python packages when they are installed, and its version carries
-# that release as a local version label, as the wheel's does.
+# that release and the port revision as a local version label, as the wheel's does.
 _rocm_build = None
 try:
     with open(_os.path.join(_os.path.dirname(__file__), '_rocm_build.txt')) as _f:
@@ -28,7 +28,9 @@ from .core import (
 )  # noqa
 from .version import VERSION as __version__  # noqa
 if _rocm_build is not None:
-    __version__ += '+rocm' + _rocm_build
+    from ._rocm_revision import REVISION as _rocm_revision
+    __version__ += '+rocm{}.amd{}'.format(_rocm_build, _rocm_revision)
+    del _rocm_revision
 del _rocm_build
 __all__ = [
     'FeaturesData', 'EFstrType', 'EShapCalcType', 'EFeaturesSelectionAlgorithm', 'EFeaturesSelectionGrouping',

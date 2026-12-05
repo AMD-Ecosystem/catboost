@@ -32,10 +32,10 @@ To install {{ product }} from pip:
 
     {% note info %}
 
-    Wheels with GPU support for AMD GPUs using [ROCm](https://www.amd.com/en/products/software/rocm.html) (Linux x86_64 and Windows x86_64, Python 3.10 to 3.14) are published on the [{{ product }} ROCm releases page](https://github.com/AMD-Ecosystem/catboost/releases). The version of each wheel names the ROCm release it is built for (for example `1.2.10+rocm10.2` for ROCm 10.2). Download the wheel that matches your Python version and platform and install it together with the ROCm runtime packages it requires:
+    Wheels with GPU support for AMD GPUs using [ROCm](https://www.amd.com/en/products/software/rocm.html) (Linux x86_64 and Windows x86_64, Python 3.10 to 3.14) are published on the [{{ product }} ROCm releases page](https://github.com/AMD-Ecosystem/catboost/releases). The version of each wheel names the ROCm release it is built for and the revision of the AMD GPU build (for example `1.2.10+rocm10.2.amd0` for the first build for ROCm 10.2; a fixed build of the same version is `.amd1`). Download the wheel that matches your Python version and platform and install it together with the ROCm runtime packages it requires:
 
     ```no-highlight
-    pip install catboost-<version>+rocm<ROCm version>-<python tag>-<platform tag>.whl --extra-index-url https://stable.repo.amd.com/rocm/whl-next/
+    pip install catboost-<version>+rocm<ROCm version>.amd<revision>-<python tag>-<platform tag>.whl --extra-index-url https://stable.repo.amd.com/rocm/whl-next/
     ```
 
     User-defined objectives and metrics for GPU training written with `numba.cuda` are not available with these wheels: `numba` compiles them for NVIDIA GPUs only.
