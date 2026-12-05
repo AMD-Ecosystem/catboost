@@ -16,8 +16,9 @@
 #
 # Needs: the ROCm SDK (TheRock Python packages: rocm[libraries,devel] and the
 # rocm-sdk-device-* packages of all targets), cmake < 4, ninja, conan 2 and a JDK
-# for configure; per Python numpy < 3, cython ~= 3.0.10, setuptools, wheel; the
-# widget built once (setup.py build_widget); auditwheel and pyelftools for check.
+# for configure; per Python numpy < 3, cython ~= 3.0.10, setuptools, wheel and
+# setup.py's setup_requires (conan, jupyterlab < 3.6); the widget built once
+# (setup.py build_widget); auditwheel and pyelftools for check.
 
 import argparse
 import hashlib
