@@ -1,7 +1,16 @@
 import os as _os
 
-# A HIP build loads the HIP runtime from the ROCm Python packages when they are installed.
-if _os.path.exists(_os.path.join(_os.path.dirname(__file__), '_rocm_build.txt')):
+# A HIP build records the ROCm release it was built with. It loads the HIP runtime
+# from the ROCm Python packages when they are installed, and its version carries
+# that release as a local version label, as the wheel's does.
+_rocm_build = None
+try:
+    with open(_os.path.join(_os.path.dirname(__file__), '_rocm_build.txt')) as _f:
+        _rocm_build = '.'.join(_f.read().strip().split('.')[:2])
+    del _f
+except OSError:
+    pass
+if _rocm_build is not None:
     try:
         import rocm_sdk as _rocm_sdk
     except ImportError:
@@ -18,6 +27,9 @@ from .core import (
     MultiRegressionCustomObjective, MultiTargetCustomMetric, MultiTargetCustomObjective
 )  # noqa
 from .version import VERSION as __version__  # noqa
+if _rocm_build is not None:
+    __version__ += '+rocm' + _rocm_build
+del _rocm_build
 __all__ = [
     'FeaturesData', 'EFstrType', 'EShapCalcType', 'EFeaturesSelectionAlgorithm', 'EFeaturesSelectionGrouping',
     'Pool', 'CatBoost', 'CatBoostClassifier', 'CatBoostRegressor', 'CatBoostRanker', 'CatBoostError', 'CatboostError',

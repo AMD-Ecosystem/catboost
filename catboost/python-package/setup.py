@@ -228,10 +228,10 @@ def get_catboost_version():
     return d['VERSION']
 
 
-def get_rocm_requirements(argv):
+def get_rocm_build_version(argv):
     """
     A HIP build writes the ROCm version it was built with next to _catboost.
-    The package then needs the ROCm runtime from the matching ROCm Python packages.
+    Returns that version's (major, minor), or None for other builds.
     """
     build_dir = None
     for i, arg in enumerate(argv):
@@ -240,13 +240,33 @@ def get_rocm_requirements(argv):
         elif arg == '--prebuilt-extensions-build-root-dir' and i + 1 < len(argv):
             build_dir = argv[i + 1]
     if build_dir is None:
-        return []
+        return None
     marker = os.path.join(build_dir, 'catboost', 'python-package', 'catboost', ROCM_BUILD_MARKER)
     if not os.path.exists(marker):
-        return []
+        return None
     with open(marker) as f:
         major, minor = f.read().strip().split('.')[:2]
-    return [f'rocm (>={major}.{minor}, <{major}.{int(minor) + 1})']
+    return int(major), int(minor)
+
+
+def get_rocm_requirements(rocm_version):
+    """
+    The package needs the HIP runtime from the ROCm Python packages of the ROCm release it was built with.
+    """
+    if rocm_version is None:
+        return []
+    major, minor = rocm_version
+    return [f'rocm (>={major}.{minor}, <{major}.{minor + 1})']
+
+
+def get_package_version(rocm_version):
+    """
+    A HIP build carries the ROCm release it was built with as a local version label.
+    """
+    version = get_catboost_version()
+    if rocm_version is not None:
+        version += '+rocm{}.{}'.format(*rocm_version)
+    return version
 
 
 class OptionsHelper(object):
@@ -767,12 +787,13 @@ if __name__ == '__main__':
         )
     ]
     setup_hnsw_submodule(sys.argv, extensions)
+    rocm_version = get_rocm_build_version(sys.argv)
 
     setup_requires = get_setup_requires(sys.argv)
 
     setup(
         name=os.environ.get('CATBOOST_PACKAGE_NAME') or 'catboost',
-        version=os.environ.get('CATBOOST_PACKAGE_VERSION') or get_catboost_version(),
+        version=os.environ.get('CATBOOST_PACKAGE_VERSION') or get_package_version(rocm_version),
         packages=find_packages(),
         package_data={
             'catboost.widget': ['__init__.py', 'ipythonwidget.py', 'metrics_plotter.py', 'callbacks.py'],
@@ -818,7 +839,7 @@ if __name__ == '__main__':
             'scipy',
             'plotly',
             'six',
-        ] + get_rocm_requirements(sys.argv),
+        ] + get_rocm_requirements(rocm_version),
         zip_safe=False,
         setup_requires=setup_requires,
     )
