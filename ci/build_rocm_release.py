@@ -6,7 +6,7 @@
 #
 #   build_rocm_release.py configure --rocm-root <dir> --build-dir <dir> --python <python>
 #   build_rocm_release.py wheels    --build-dir <dir> --python <python> [--python <python> ...] --out-dir <dir>
-#   build_rocm_release.py cli       --rocm-root <dir> --build-dir <dir> --out-dir <dir>
+#   build_rocm_release.py cli       --rocm-root <dir> --build-dir <dir> --out-dir <dir> [--extra-licenses <dir>]
 #   build_rocm_release.py check     --plat-name <tag> <artifact>...
 #   build_rocm_release.py smoke     --archive <archive> --work-dir <dir> [--data-dir <dir>] [--reference-test-error <file>]
 #
@@ -14,6 +14,12 @@
 # tree, the wheels carry it and the port revision (catboost/_rocm_revision.py) as a
 # local version label (1.2.10+rocm10.2.amd0) and a dependency on the matching ROCm
 # Python packages, and the archive is named after the same version.
+#
+# The archive's licenses/ folder holds the ROCm SDK's NOTICES.txt and the license
+# folder of each bundled ROCm component. --extra-licenses names a directory with one
+# folder per bundled library whose license text the SDK does not ship; each folder is
+# copied into licenses/ unchanged, unless the SDK has a license folder of that name,
+# which is used instead.
 #
 # Needs: the ROCm SDK (TheRock Python packages: rocm[libraries,devel] and the
 # rocm-sdk-device-* packages of all targets), cmake < 4, ninja, conan 2 and a JDK
@@ -226,6 +232,16 @@ def cli(args):
     shutil.copy2(os.path.join(doc_dir, 'NOTICES.txt'), licenses)
     for component in ROCM_LICENSE_COMPONENTS:
         shutil.copytree(os.path.join(doc_dir, component), os.path.join(licenses, component))
+    if args.extra_licenses:
+        for component in sorted(os.listdir(args.extra_licenses)):
+            src = os.path.join(args.extra_licenses, component)
+            dst = os.path.join(licenses, component)
+            if not os.path.isdir(src) or os.path.exists(dst):
+                continue
+            if os.path.isdir(os.path.join(doc_dir, component)):
+                src = os.path.join(doc_dir, component)
+            shutil.copytree(src, dst)
+            print(f'licenses: {component} from {src}')
     archive = os.path.join(args.out_dir, name + '.tar.gz')
     with tarfile.open(archive, 'w:gz') as tar:
         tar.add(top, arcname=name)
@@ -431,6 +447,7 @@ def main():
     p.add_argument('--out-dir', required=True)
     p.add_argument('--plat-name', default=DEFAULT_PLAT_NAME)
     p.add_argument('--jobs', type=int)
+    p.add_argument('--extra-licenses', help='directory of license folders for bundled libraries the ROCm SDK ships no license for')
     p.set_defaults(func=cli)
 
     p = sub.add_parser('check')
