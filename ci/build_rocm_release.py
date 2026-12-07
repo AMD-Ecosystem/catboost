@@ -17,9 +17,10 @@
 #
 # The archive's licenses/ folder holds the ROCm SDK's NOTICES.txt and the license
 # folder of each bundled ROCm component. --extra-licenses names a directory with one
-# folder per bundled library whose license text the SDK does not ship; each folder is
-# copied into licenses/ unchanged, unless the SDK has a license folder of that name,
-# which is used instead.
+# folder per bundled library whose license text the SDK does not ship. For each folder
+# <name>, if the SDK has share/doc/<name> or lib/rocm_sysdeps/share/doc/<name>, the
+# SDK's folder is copied into licenses/ instead; otherwise the given folder is copied
+# unchanged. A name already in licenses/ is never overwritten.
 #
 # Needs: the ROCm SDK (TheRock Python packages: rocm[libraries,devel] and the
 # rocm-sdk-device-* packages of all targets), cmake < 4, ninja, conan 2 and a JDK
@@ -233,13 +234,16 @@ def cli(args):
     for component in ROCM_LICENSE_COMPONENTS:
         shutil.copytree(os.path.join(doc_dir, component), os.path.join(licenses, component))
     if args.extra_licenses:
+        sdk_doc_dirs = [doc_dir, os.path.join(args.rocm_root, 'lib', 'rocm_sysdeps', 'share', 'doc')]
         for component in sorted(os.listdir(args.extra_licenses)):
             src = os.path.join(args.extra_licenses, component)
             dst = os.path.join(licenses, component)
             if not os.path.isdir(src) or os.path.exists(dst):
                 continue
-            if os.path.isdir(os.path.join(doc_dir, component)):
-                src = os.path.join(doc_dir, component)
+            for sdk_doc_dir in sdk_doc_dirs:
+                if os.path.isdir(os.path.join(sdk_doc_dir, component)):
+                    src = os.path.join(sdk_doc_dir, component)
+                    break
             shutil.copytree(src, dst)
             print(f'licenses: {component} from {src}')
     archive = os.path.join(args.out_dir, name + '.tar.gz')
