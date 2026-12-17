@@ -46,6 +46,16 @@ if (HAVE_HIP)
     # or ONNX) then see two std::memory_order etc. -> "ambiguous". Exclude MSVC's
     # C++ stdlib so only libcxxmsvc is used (the C UCRT headers are unaffected).
     string(APPEND CMAKE_HIP_FLAGS " /clang:-nostdinc++")
+    # With several --offload-arch values, clang-cl gives the /Fo object name to
+    # every per-target device compile, so each target overwrites the previous one
+    # and the device link fails ("invalid cpu 'gfxNNNN' for subarch ...") or
+    # packages the wrong code. Name the object with -o, which gets each target its
+    # own temporary file. The C++ TUs of targets linking hip::device are compiled
+    # for the GPU targets too, so their rule needs the same change.
+    string(REPLACE "/Fo<OBJECT>" "-o <OBJECT>" CMAKE_HIP_COMPILE_OBJECT "${CMAKE_HIP_COMPILE_OBJECT}")
+    if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+      string(REPLACE "/Fo<OBJECT>" "-o <OBJECT>" CMAKE_CXX_COMPILE_OBJECT "${CMAKE_CXX_COMPILE_OBJECT}")
+    endif()
     # lld-link gets none of the libraries the clang driver adds on its own: the
     # compiler-rt builtins that clang-cl code calls, advapi32 and userenv, and the
     # dynamic CRT import libraries, which must come before the static libucrt.lib
