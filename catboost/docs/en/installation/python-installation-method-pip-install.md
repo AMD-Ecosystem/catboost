@@ -40,6 +40,8 @@ To install {{ product }} from pip:
 
     User-defined objectives and metrics for GPU training written with `numba.cuda` are not available with these wheels: `numba` compiles them for NVIDIA GPUs only.
 
+    On AMD APUs (processors with an integrated GPU, such as the Radeon 8060S), the GPU memory that HIP reports includes shared system memory, so the default reservation of 95% of it can exceed what the system can back. Lower it with the `gpu_ram_part` parameter, for example to a value from 0.1 to 0.3.
+
     {% endnote %}
 
 1. Install visualization tools:
