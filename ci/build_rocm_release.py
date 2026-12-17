@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 
-# Builds the AMD GPU (HIP/ROCm) release artifacts on Linux x86_64 and checks them:
-# Python wheels for each given Python and an archive with the catboost executable
-# and the HIP runtime libraries it needs. Run from the CatBoost source tree root.
+# Builds the AMD GPU (HIP/ROCm) release artifacts on Linux x86_64 and Windows x64 and
+# checks them: Python wheels for each given Python and an archive with the catboost
+# executable and the HIP runtime libraries it needs. Run from the CatBoost source tree root.
 #
 #   build_rocm_release.py configure --rocm-root <dir> --build-dir <dir> --python <python>
 #   build_rocm_release.py wheels    --build-dir <dir> --python <python> [--python <python> ...] --out-dir <dir>
 #   build_rocm_release.py cli       --rocm-root <dir> --build-dir <dir> --out-dir <dir> [--extra-licenses <dir>]
-#   build_rocm_release.py check     --plat-name <tag> <artifact>...
-#   build_rocm_release.py smoke     --archive <archive> --work-dir <dir> [--data-dir <dir>] [--reference-test-error <file>]
+#   build_rocm_release.py check     --plat-name <tag> [--rocm-root <dir>] <artifact>...
+#   build_rocm_release.py smoke     --archive <archive> --work-dir <dir> [--data-dir <dir>] [--reference-test-error <file>] [--gpu-ram-part <part>]
 #
 # The ROCm release is taken from the toolchain: configure records it in the build
 # tree, the wheels carry it and the port revision (catboost/_rocm_revision.py) as a
@@ -27,6 +27,15 @@
 # for configure; per Python numpy < 3, cython ~= 3.0.10, setuptools, wheel and
 # setup.py's setup_requires (conan, jupyterlab < 3.6); the widget built once
 # (setup.py build_widget); auditwheel and pyelftools for check.
+#
+# On Windows the build uses the SDK's clang-cl for C, C++ and HIP and needs
+# cmake >= 4.3 (CMake's HIP support for clang-cl) and the Visual Studio 2022 x64
+# build environment (an "x64 Native Tools Command Prompt for VS 2022"); check
+# and smoke need nothing beyond the SDK. The archive is a .zip with the DLLs next
+# to catboost.exe. The Windows SDK ships no license text for some components it
+# installs (for example hip and rocm_kpack) and no NOTICES.txt: cli then takes
+# the <component> folder and NOTICES.txt from --extra-licenses, and stops when
+# one is in neither place.
 
 import argparse
 import hashlib
@@ -43,8 +52,9 @@ import tempfile
 SRC_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 PYTHON_PACKAGE_DIR = os.path.join(SRC_ROOT, 'catboost', 'python-package')
 ROCM_BUILD_MARKER = os.path.join('catboost', 'python-package', 'catboost', '_rocm_build.txt')
-CLI_TARGET = os.path.join('catboost', 'app', 'catboost')
-DEFAULT_PLAT_NAME = 'manylinux_2_28_x86_64'
+IS_WINDOWS = sys.platform == 'win32'
+CLI_TARGET = os.path.join('catboost', 'app', 'catboost.exe' if IS_WINDOWS else 'catboost')
+DEFAULT_PLAT_NAME = 'win_amd64' if IS_WINDOWS else 'manylinux_2_28_x86_64'
 # The dynamic loader, which auditwheel's library whitelist leaves out.
 LOADER = 'ld-linux-x86-64.so.2'
 
@@ -58,6 +68,11 @@ DLOPENED_LIBS = [
 # directories hold the license files, and share/doc/NOTICES.txt covers the third-party
 # code in the SDK.
 ROCM_LICENSE_COMPONENTS = ['hip', 'rocr', 'amd_comgr', 'hsa-amd-aqlprofile', 'rocprofiler-register', 'rocm-core']
+
+# Windows: the DLL the HIP runtime loads at run time in addition to its imports,
+# and the component whose license covers each bundled DLL.
+WINDOWS_RUNTIME_LOADED_DLLS = ['amd_comgr.dll']
+WINDOWS_LICENSE_COMPONENTS = {'amdhip64': 'hip', 'amd_comgr': 'amd_comgr', 'rocm_kpack': 'rocm_kpack'}
 
 
 def run(cmd, **kwargs):
@@ -118,7 +133,31 @@ def release_version(build_dir):
     return f'{catboost_version()}+rocm{rocm_version(build_dir)}.amd{rocm_revision()}'
 
 
+def configure_windows(args):
+    clang_cl = os.path.join(args.rocm_root, 'lib', 'llvm', 'bin', 'clang-cl.exe')
+    targets = rocm_targets(args.rocm_root)
+    cmd = [
+        'cmake', '-G', 'Ninja', '-S', SRC_ROOT, '-B', args.build_dir,
+        '-DCMAKE_BUILD_TYPE=Release',
+        '-DHAVE_HIP=ON',
+        f'-DROCM_PATH={args.rocm_root}',
+        f'-DCMAKE_PREFIX_PATH={args.rocm_root}',
+        f'-DCMAKE_C_COMPILER={clang_cl}',
+        f'-DCMAKE_CXX_COMPILER={clang_cl}',
+        f'-DCMAKE_HIP_COMPILER={clang_cl}',
+        f'-DCMAKE_HIP_ARCHITECTURES={targets}',
+        f'-DGPU_TARGETS={targets}',
+        '-DCMAKE_HIP_FLAGS=--offload-compress --offload-jobs=1',
+        '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
+        '-DCMAKE_PROJECT_TOP_LEVEL_INCLUDES=' + os.path.join(SRC_ROOT, 'cmake', 'conan_provider.cmake'),
+    ] + cmake_python_args(args.python)
+    run(cmd, env=dict(os.environ, CC=clang_cl, CXX=clang_cl))
+    print(f'ROCm {rocm_version(args.build_dir)}, release version {release_version(args.build_dir)}')
+
+
 def configure(args):
+    if IS_WINDOWS:
+        return configure_windows(args)
     clang = os.path.join(args.rocm_root, 'lib', 'llvm', 'bin', 'clang')
     targets = rocm_targets(args.rocm_root)
     cmd = [
@@ -211,9 +250,87 @@ def runtime_closure(exe, rocm_root, system_libs):
     return sorted(found.values())
 
 
+def pe_imports(rocm_root, path):
+    readobj = os.path.join(rocm_root, 'lib', 'llvm', 'bin', 'llvm-readobj.exe')
+    out = subprocess.run([readobj, '--coff-imports', path], check=True, stdout=subprocess.PIPE, text=True).stdout
+    return sorted(set(re.findall(r'^\s*Name: (\S+)$', out, re.MULTILINE)))
+
+
+def is_windows_system_dll(name):
+    if name.lower().startswith(('api-ms-', 'ext-ms-')):
+        return True
+    return os.path.exists(os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', name))
+
+
+def windows_runtime_closure(exe, rocm_root):
+    """The ROCm DLLs the executable needs, as paths in <rocm>/bin."""
+    bin_dir = os.path.join(rocm_root, 'bin')
+    found, pending = {}, pe_imports(rocm_root, exe) + WINDOWS_RUNTIME_LOADED_DLLS
+    while pending:
+        name = pending.pop()
+        if name.lower() in found:
+            continue
+        # The SDK comes first: the display driver may install its own copy of a HIP DLL in System32.
+        path = os.path.join(bin_dir, name)
+        if os.path.exists(path):
+            found[name.lower()] = path
+            pending += pe_imports(rocm_root, path)
+        elif not is_windows_system_dll(name):
+            raise RuntimeError(f'{name} (needed by {exe} or its DLLs) is neither a system DLL nor in {bin_dir}')
+    return sorted(found.values())
+
+
+def windows_license_folder(rocm_root, component, extra_licenses):
+    candidates = [os.path.join(rocm_root, 'share', 'doc', component)]
+    if extra_licenses:
+        candidates.append(os.path.join(extra_licenses, component))
+    for d in candidates:
+        if os.path.isdir(d):
+            return d
+    raise RuntimeError(f'no license folder for {component}: neither the ROCm SDK nor --extra-licenses has one')
+
+
+def cli_windows(args):
+    ninja(args.build_dir, [CLI_TARGET.replace(os.sep, '/')], args.jobs)
+    name = f'catboost-{release_version(args.build_dir)}-windows-x86_64'
+    stage = tempfile.mkdtemp(prefix='cli-', dir=args.out_dir)
+    top = os.path.join(stage, name)
+    os.makedirs(top)
+    shutil.copy2(os.path.join(args.build_dir, CLI_TARGET), top)
+    components = set()
+    for path in windows_runtime_closure(os.path.join(top, 'catboost.exe'), args.rocm_root):
+        shutil.copy2(path, top)
+        print(f'bundled: {os.path.basename(path)}')
+        for prefix, component in WINDOWS_LICENSE_COMPONENTS.items():
+            if os.path.basename(path).lower().startswith(prefix):
+                components.add(component)
+                break
+        else:
+            raise RuntimeError(f'no license component is known for {path}')
+    licenses = os.path.join(top, 'licenses')
+    os.makedirs(licenses)
+    shutil.copy2(os.path.join(SRC_ROOT, 'LICENSE'), top)
+    notices = os.path.join(args.rocm_root, 'share', 'doc', 'NOTICES.txt')
+    if not os.path.exists(notices) and args.extra_licenses:
+        notices = os.path.join(args.extra_licenses, 'NOTICES.txt')
+    if not os.path.exists(notices):
+        raise RuntimeError('no NOTICES.txt: neither the ROCm SDK nor --extra-licenses has one')
+    shutil.copy2(notices, licenses)
+    print(f'licenses: NOTICES.txt from {notices}')
+    for component in sorted(components):
+        src = windows_license_folder(args.rocm_root, component, args.extra_licenses)
+        shutil.copytree(src, os.path.join(licenses, component))
+        print(f'licenses: {component} from {src}')
+    archive = shutil.make_archive(os.path.join(args.out_dir, name), 'zip', stage, name)
+    shutil.rmtree(stage)
+    print(f'archive: {archive}')
+
+
 def cli(args):
+    if IS_WINDOWS:
+        return cli_windows(args)
     if not sys.platform.startswith('linux'):
-        raise RuntimeError('the executable archive is built on Linux only so far')
+        raise RuntimeError('the executable archive is built on Linux and Windows only')
     ninja(args.build_dir, [CLI_TARGET], args.jobs)
     policy, _ = manylinux_policy(args.plat_name)
     name = f'catboost-{release_version(args.build_dir)}-linux-x86_64'
@@ -297,7 +414,51 @@ def check_elf(label, path, policy, arch, allowed_rpaths, allowed_needed):
     return errors
 
 
+def check_windows(args):
+    if not args.rocm_root:
+        raise RuntimeError('check needs --rocm-root on Windows (for llvm-readobj)')
+    errors = []
+    for artifact in args.artifacts:
+        with open(artifact, 'rb') as f:
+            sha256 = hashlib.sha256(f.read()).hexdigest()
+        print(f'{sha256}  {artifact}')
+        base = os.path.basename(artifact)
+        is_wheel = base.endswith('.whl')
+        if is_wheel and not base.endswith(f'-{args.plat_name}.whl'):
+            errors.append(f'{base}: platform tag is not {args.plat_name}')
+        if not is_wheel and not base.endswith('.zip'):
+            raise RuntimeError(f'{artifact}: not a wheel or a .zip archive')
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.unpack_archive(artifact, tmp, 'zip')
+            binaries = []
+            for root, _, files in os.walk(tmp):
+                binaries += [os.path.join(root, n) for n in files if n.lower().endswith(('.exe', '.dll', '.pyd'))]
+            if not binaries:
+                errors.append(f'{base}: no executables or DLLs')
+            for path in binaries:
+                label = f'{base}:{os.path.relpath(path, tmp)}'
+                name = os.path.basename(path).lower()
+                if is_wheel and name.startswith(('amdhip64', 'amd_comgr')):
+                    errors.append(f'{label}: the HIP runtime must come from the ROCm Python packages')
+                beside = {n.lower() for n in os.listdir(os.path.dirname(path))}
+                for imp in pe_imports(args.rocm_root, path):
+                    low = imp.lower()
+                    if is_wheel and (low.startswith('amdhip64') or re.fullmatch(r'python3\d*\.dll', low)):
+                        continue
+                    if not is_wheel and low in beside:
+                        continue
+                    if low.startswith(('amdhip64', 'amd_comgr')) or not is_windows_system_dll(imp):
+                        errors.append(f'{label}: needs {imp}, neither a system DLL nor shipped')
+    for e in errors:
+        print('FAIL ' + e)
+    if errors:
+        sys.exit(1)
+    print(f'OK: {len(args.artifacts)} artifacts meet {args.plat_name}')
+
+
 def check(args):
+    if IS_WINDOWS:
+        return check_windows(args)
     policy, arch = manylinux_policy(args.plat_name)
     errors = []
     for artifact in args.artifacts:
@@ -365,13 +526,15 @@ def write_synthetic_data(work_dir):
         f.write('0\tLabel\n')
 
 
-def fit(exe, data_dir, out_dir, env):
+def fit(exe, data_dir, out_dir, env, gpu_ram_part=None):
     cmd = [
         exe, 'fit', '--task-type', 'GPU', '--devices', '0',
         '-f', os.path.join(data_dir, 'train.tsv'), '-t', os.path.join(data_dir, 'test.tsv'),
         '--cd', os.path.join(data_dir, 'pool.cd'), '--loss-function', 'Logloss',
         '-i', '200', '--depth', '6', '--random-seed', '42', '--use-best-model', 'false', '--train-dir', out_dir,
     ]
+    if gpu_ram_part is not None:
+        cmd += ['--gpu-ram-part', str(gpu_ram_part)]
     p = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if p.returncode != 0:
         sys.stdout.write(p.stdout[-4000:])
@@ -384,8 +547,46 @@ def fit(exe, data_dir, out_dir, env):
     return test_error, best[-1] if best else None, loaded
 
 
+def smoke_windows(args):
+    """GPU training with the executable from the archive, in an environment that names no ROCm installation."""
+    work = os.path.abspath(args.work_dir)
+    os.makedirs(work, exist_ok=True)
+    shutil.unpack_archive(args.archive, work, 'zip')
+    top = os.path.join(work, os.path.basename(args.archive)[:-len('.zip')])
+    data_dir = args.data_dir
+    if data_dir is None:
+        data_dir = work
+        write_synthetic_data(data_dir)
+    system_root = os.environ.get('SystemRoot', r'C:\Windows')
+    drop = ('PATH', 'ROCM_PATH', 'ROCM_HOME', 'HIP_PATH', 'HIP_DEVICE_LIB_PATH')
+    env = {k: v for k, v in os.environ.items() if k.upper() not in drop}
+    env['PATH'] = os.path.join(system_root, 'System32') + ';' + system_root
+    errors, results = [], []
+    for i in range(2):
+        out = os.path.join(work, f'run{i}')
+        os.makedirs(out, exist_ok=True)
+        test_error, best, _ = fit(os.path.join(top, 'catboost.exe'), data_dir, out, env, args.gpu_ram_part)
+        results.append(test_error)
+        print(f'run {i}: bestTest {best}')
+    if results[0] != results[1]:
+        errors.append('the two GPU runs differ in test_error.tsv')
+    if args.reference_test_error:
+        with open(args.reference_test_error) as f:
+            if f.read() != results[0]:
+                errors.append(f'test_error.tsv differs from {args.reference_test_error}')
+            else:
+                print(f'test_error.tsv is identical to {args.reference_test_error}')
+    for e in errors:
+        print('FAIL ' + e)
+    if errors:
+        sys.exit(1)
+    print('OK')
+
+
 def smoke(args):
     """GPU training with the executable from the archive, in an environment that names no ROCm installation."""
+    if IS_WINDOWS:
+        return smoke_windows(args)
     work = os.path.abspath(args.work_dir)
     os.makedirs(work, exist_ok=True)
     with tarfile.open(args.archive) as tar:
@@ -402,7 +603,7 @@ def smoke(args):
     for i in range(2):
         out = os.path.join(work, f'run{i}')
         os.makedirs(out, exist_ok=True)
-        test_error, best, loaded = fit(os.path.join(top, 'catboost'), data_dir, out, env)
+        test_error, best, loaded = fit(os.path.join(top, 'catboost'), data_dir, out, env, args.gpu_ram_part)
         results.append(test_error)
         print(f'run {i}: bestTest {best}')
         for path in sorted(set(loaded)):
@@ -456,6 +657,7 @@ def main():
 
     p = sub.add_parser('check')
     p.add_argument('--plat-name', default=DEFAULT_PLAT_NAME)
+    p.add_argument('--rocm-root', help='the ROCm SDK whose llvm-readobj lists the DLL imports (Windows only)')
     p.add_argument('artifacts', nargs='+')
     p.set_defaults(func=check)
 
@@ -464,6 +666,7 @@ def main():
     p.add_argument('--work-dir', required=True)
     p.add_argument('--data-dir', help='train.tsv, test.tsv and pool.cd; generated when not given')
     p.add_argument('--reference-test-error', help='test_error.tsv of a reference run on the same data')
+    p.add_argument('--gpu-ram-part', type=float, help='passed to catboost fit; by default it reserves 95%% of the free GPU memory')
     p.set_defaults(func=smoke)
 
     args = parser.parse_args()
