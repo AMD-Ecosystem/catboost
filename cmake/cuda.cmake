@@ -46,6 +46,22 @@ if (HAVE_HIP)
     # or ONNX) then see two std::memory_order etc. -> "ambiguous". Exclude MSVC's
     # C++ stdlib so only libcxxmsvc is used (the C UCRT headers are unaffected).
     string(APPEND CMAKE_HIP_FLAGS " /clang:-nostdinc++")
+    # lld-link gets none of the libraries the clang driver adds on its own: the
+    # compiler-rt builtins that clang-cl code calls, advapi32 and userenv, and the
+    # dynamic CRT import libraries, which must come before the static libucrt.lib
+    # that the conan-built static OpenSSL names.
+    execute_process(
+      COMMAND "${CMAKE_HIP_COMPILER}" /clang:--rtlib=compiler-rt /clang:-print-libgcc-file-name
+      OUTPUT_VARIABLE CB_HIP_CLANG_BUILTINS
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    file(TO_CMAKE_PATH "${CB_HIP_CLANG_BUILTINS}" CB_HIP_CLANG_BUILTINS)
+    if (NOT EXISTS "${CB_HIP_CLANG_BUILTINS}")
+      message(FATAL_ERROR "The compiler-rt builtins library of ${CMAKE_HIP_COMPILER} was not found")
+    endif()
+    set(CB_HIP_WIN_LINK_LIBS "\"${CB_HIP_CLANG_BUILTINS}\" advapi32.lib userenv.lib msvcrt.lib vcruntime.lib ucrt.lib")
+    string(APPEND CMAKE_EXE_LINKER_FLAGS " ${CB_HIP_WIN_LINK_LIBS}")
+    string(APPEND CMAKE_SHARED_LINKER_FLAGS " ${CB_HIP_WIN_LINK_LIBS}")
   else()
     string(APPEND CMAKE_HIP_FLAGS " -DUSE_HIP -include ${CB_HIP_COMPAT_HEADER}")
     # ROCm's clang driver adds its own runtime directories (and, for --hip-link,
