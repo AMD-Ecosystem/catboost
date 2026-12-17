@@ -57,9 +57,7 @@ if (HAVE_HIP)
       string(REPLACE "/Fo<OBJECT>" "-o <OBJECT>" CMAKE_CXX_COMPILE_OBJECT "${CMAKE_CXX_COMPILE_OBJECT}")
     endif()
     # lld-link gets none of the libraries the clang driver adds on its own: the
-    # compiler-rt builtins that clang-cl code calls, advapi32 and userenv, and the
-    # dynamic CRT import libraries, which must come before the static libucrt.lib
-    # that the conan-built static OpenSSL names.
+    # compiler-rt builtins that clang-cl code calls, advapi32 and userenv.
     execute_process(
       COMMAND "${CMAKE_HIP_COMPILER}" /clang:--rtlib=compiler-rt /clang:-print-libgcc-file-name
       OUTPUT_VARIABLE CB_HIP_CLANG_BUILTINS
@@ -69,7 +67,7 @@ if (HAVE_HIP)
     if (NOT EXISTS "${CB_HIP_CLANG_BUILTINS}")
       message(FATAL_ERROR "The compiler-rt builtins library of ${CMAKE_HIP_COMPILER} was not found")
     endif()
-    set(CB_HIP_WIN_LINK_LIBS "\"${CB_HIP_CLANG_BUILTINS}\" advapi32.lib userenv.lib msvcrt.lib vcruntime.lib ucrt.lib")
+    set(CB_HIP_WIN_LINK_LIBS "\"${CB_HIP_CLANG_BUILTINS}\" advapi32.lib userenv.lib")
     string(APPEND CMAKE_EXE_LINKER_FLAGS " ${CB_HIP_WIN_LINK_LIBS}")
     string(APPEND CMAKE_SHARED_LINKER_FLAGS " ${CB_HIP_WIN_LINK_LIBS}")
   else()
