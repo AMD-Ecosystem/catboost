@@ -7,7 +7,7 @@
 #   build_rocm_release.py configure --rocm-root <dir> --build-dir <dir> --python <python>
 #   build_rocm_release.py wheels    --build-dir <dir> --python <python> [--python <python> ...] --out-dir <dir>
 #   build_rocm_release.py cli       --rocm-root <dir> --build-dir <dir> --out-dir <dir> [--extra-licenses <dir>]
-#   build_rocm_release.py check     --plat-name <tag> [--rocm-root <dir>] <artifact>...
+#   build_rocm_release.py check     --plat-name <tag> [--rocm-root <dir>] [--allow-vc-redist] <artifact>...
 #   build_rocm_release.py smoke     --archive <archive> --work-dir <dir> [--data-dir <dir>] [--reference-test-error <file>] [--gpu-ram-part <part>]
 #
 # The ROCm release is taken from the toolchain: configure records it in the build
@@ -39,7 +39,10 @@
 # not system DLLs: cli names the ones the archive needs and does not bundle, and
 # check fails for each one a binary imports that is not shipped beside it
 # (for a wheel, vcruntime140.dll and vcruntime140_1.dll come with python.org's
-# CPython). smoke fails unless every DLL in the archive is the copy loaded.
+# CPython). The archive's documented prerequisite is the Microsoft Visual C++
+# 2015-2022 Redistributable (x64), whose DLLs the bundled amd_comgr.dll and
+# rocm_kpack.dll import; check --allow-vc-redist accepts exactly those DLLs in an
+# archive. smoke fails unless every DLL in the archive is the copy loaded.
 
 import argparse
 import hashlib
@@ -77,6 +80,10 @@ ROCM_LICENSE_COMPONENTS = ['hip', 'rocr', 'amd_comgr', 'hsa-amd-aqlprofile', 'ro
 # and the component whose license covers each bundled DLL.
 WINDOWS_RUNTIME_LOADED_DLLS = ['amd_comgr.dll']
 WINDOWS_LICENSE_COMPONENTS = {'amdhip64': 'hip', 'amd_comgr': 'amd_comgr', 'rocm_kpack': 'rocm_kpack'}
+# The DLLs of the Visual C++ 2015-2022 Redistributable (x64) that the archive's
+# documentation names as a prerequisite instead of bundling them.
+VC_REDIST_DLLS = ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+VC_REDIST_URL = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
 
 
 def run(cmd, **kwargs):
@@ -316,6 +323,12 @@ def cli_windows(args):
     dlls, vc_runtime = windows_runtime_closure(os.path.join(top, 'catboost.exe'), args.rocm_root)
     if vc_runtime:
         print(f'not bundled: the Visual C++ runtime ({", ".join(vc_runtime)})')
+        undocumented = [n for n in vc_runtime if n.lower() not in VC_REDIST_DLLS]
+        if undocumented:
+            print(f'warning: not covered by the documented Visual C++ 2015-2022 Redistributable prerequisite: {", ".join(undocumented)}')
+        else:
+            print(f'note: the archive needs the Microsoft Visual C++ 2015-2022 Redistributable (x64), {VC_REDIST_URL}; '
+                  'check it with --allow-vc-redist')
     for path in dlls:
         shutil.copy2(path, top)
         print(f'bundled: {os.path.basename(path)}')
@@ -467,6 +480,8 @@ def check_windows(args):
                     if is_wheel and low in ('vcruntime140.dll', 'vcruntime140_1.dll'):
                         continue
                     if not is_wheel and low in beside:
+                        continue
+                    if not is_wheel and args.allow_vc_redist and low in VC_REDIST_DLLS:
                         continue
                     if is_vc_runtime_dll(imp):
                         errors.append(f'{label}: needs {imp} of the Visual C++ Redistributable, not shipped')
@@ -762,6 +777,9 @@ def main():
     p = sub.add_parser('check')
     p.add_argument('--plat-name', default=DEFAULT_PLAT_NAME)
     p.add_argument('--rocm-root', help='the ROCm SDK whose llvm-readobj lists the DLL imports (Windows only)')
+    p.add_argument('--allow-vc-redist', action='store_true',
+                   help='accept the Visual C++ 2015-2022 Redistributable DLLs (' + ', '.join(VC_REDIST_DLLS) +
+                   ') as an unbundled prerequisite of a .zip archive (Windows only)')
     p.add_argument('artifacts', nargs='+')
     p.set_defaults(func=check)
 
