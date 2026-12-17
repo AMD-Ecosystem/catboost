@@ -39,7 +39,7 @@
 # not system DLLs: cli names the ones the archive needs and does not bundle, and
 # check fails for each one a binary imports that is not shipped beside it
 # (for a wheel, vcruntime140.dll and vcruntime140_1.dll come with python.org's
-# CPython).
+# CPython). smoke fails unless every DLL in the archive is the copy loaded.
 
 import argparse
 import hashlib
@@ -570,6 +570,73 @@ def fit(exe, data_dir, out_dir, env, gpu_ram_part=None):
     return test_error, best[-1] if best else None, loaded
 
 
+def windows_process_modules(pid):
+    """Paths of the modules loaded in a running process (empty when it cannot be read, e.g. it has exited)."""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    psapi = ctypes.WinDLL('psapi', use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    psapi.EnumProcessModulesEx.argtypes = [
+        wintypes.HANDLE, ctypes.POINTER(wintypes.HMODULE), wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.DWORD,
+    ]
+    psapi.GetModuleFileNameExW.argtypes = [wintypes.HANDLE, wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+    process_query_information, process_vm_read, list_modules_all = 0x0400, 0x0010, 0x03
+    handle = kernel32.OpenProcess(process_query_information | process_vm_read, False, pid)
+    if not handle:
+        return []
+    try:
+        modules = (wintypes.HMODULE * 4096)()
+        needed = wintypes.DWORD()
+        if not psapi.EnumProcessModulesEx(handle, modules, ctypes.sizeof(modules), ctypes.byref(needed), list_modules_all):
+            return []
+        count = min(needed.value // ctypes.sizeof(wintypes.HMODULE), len(modules))
+        buf = ctypes.create_unicode_buffer(32768)
+        paths = []
+        for module in modules[:count]:
+            if module and psapi.GetModuleFileNameExW(handle, module, buf, len(buf)):
+                paths.append(buf.value)
+        return paths
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def fit_windows(exe, data_dir, out_dir, env, gpu_ram_part=None):
+    """fit(), also returning every module seen loaded in the process while it ran."""
+    import time
+    cmd = [
+        exe, 'fit', '--task-type', 'GPU', '--devices', '0',
+        '-f', os.path.join(data_dir, 'train.tsv'), '-t', os.path.join(data_dir, 'test.tsv'),
+        '--cd', os.path.join(data_dir, 'pool.cd'), '--loss-function', 'Logloss',
+        '-i', '200', '--depth', '6', '--random-seed', '42', '--use-best-model', 'false', '--train-dir', out_dir,
+    ]
+    if gpu_ram_part is not None:
+        cmd += ['--gpu-ram-part', str(gpu_ram_part)]
+    loaded = set()
+    with tempfile.TemporaryFile('w+') as out, tempfile.TemporaryFile('w+') as err:
+        p = subprocess.Popen(cmd, env=env, stdout=out, stderr=err, text=True)
+        while p.poll() is None:
+            loaded.update(windows_process_modules(p.pid))
+            time.sleep(0.05)
+        out.seek(0)
+        stdout = out.read()
+        err.seek(0)
+        stderr = err.read()
+    loaded = sorted(loaded, key=str.lower)
+    if p.returncode != 0:
+        sys.stdout.write(stdout[-4000:])
+        sys.stdout.write(stderr[-4000:])
+        for path in loaded:
+            print(f'  loaded {path}')
+        raise RuntimeError(f'{exe} fit exited with {p.returncode}')
+    with open(os.path.join(out_dir, 'test_error.tsv')) as f:
+        test_error = f.read()
+    best = re.findall(r'bestTest = ([0-9.e+-]+)', stdout)
+    return test_error, best[-1] if best else None, loaded
+
+
 def smoke_windows(args):
     """GPU training with the executable from the archive, in an environment that names no ROCm installation."""
     work = os.path.abspath(args.work_dir)
@@ -584,13 +651,27 @@ def smoke_windows(args):
     drop = ('PATH', 'ROCM_PATH', 'ROCM_HOME', 'HIP_PATH', 'HIP_DEVICE_LIB_PATH')
     env = {k: v for k, v in os.environ.items() if k.upper() not in drop}
     env['PATH'] = os.path.join(system_root, 'System32') + ';' + system_root
+    # The bundled DLLs must be the ones loaded, not a copy the display driver installed in System32.
+    bundled = {n.lower() for n in os.listdir(top) if n.lower().endswith('.dll')}
+    top_dir = os.path.normcase(os.path.realpath(top))
     errors, results = [], []
     for i in range(2):
         out = os.path.join(work, f'run{i}')
         os.makedirs(out, exist_ok=True)
-        test_error, best, _ = fit(os.path.join(top, 'catboost.exe'), data_dir, out, env, args.gpu_ram_part)
+        test_error, best, loaded = fit_windows(os.path.join(top, 'catboost.exe'), data_dir, out, env, args.gpu_ram_part)
         results.append(test_error)
         print(f'run {i}: bestTest {best}')
+        seen = set()
+        for path in loaded:
+            name = os.path.basename(path).lower()
+            inside = os.path.dirname(os.path.normcase(os.path.realpath(path))) == top_dir
+            print(f'  loaded {"archive" if inside else "system "} {path}')
+            if inside:
+                seen.add(name)
+            elif name in bundled or name.startswith(('amdhip64', 'amd_comgr', 'hiprtc', 'rocm_')):
+                errors.append(f'run {i}: {path} was loaded from outside the archive')
+        for name in sorted(bundled - seen):
+            errors.append(f'run {i}: the bundled {name} was not seen loading')
     if results[0] != results[1]:
         errors.append('the two GPU runs differ in test_error.tsv')
     if args.reference_test_error:
