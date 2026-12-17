@@ -60,9 +60,12 @@ __device__ inline void operator delete[](void*, void*) noexcept {}
 // device, where HIP declares std::isnan only for float and double, so a lambda
 // testing a long double (UNIT_ASSERT_DOUBLES_EQUAL in a ParallelFor body) is an
 // ambiguous call. Add the long double overload for the device pass only.
+// The Windows CRT headers already declare it, so a second one conflicts there.
+#if !defined(_WIN32)
 namespace std {
 __device__ inline bool isnan(long double x) { return __builtin_isnan(x); }
 }
+#endif
 #endif
 
 // CatBoost gates the cudaPointerAttributes.type field access on
