@@ -35,7 +35,11 @@
 # to catboost.exe. The Windows SDK ships no license text for some components it
 # installs (for example hip and rocm_kpack) and no NOTICES.txt: cli then takes
 # the <component> folder and NOTICES.txt from --extra-licenses, and stops when
-# one is in neither place.
+# one is in neither place. The Visual C++ runtime DLLs (vcruntime*, msvcp*) are
+# not system DLLs: cli names the ones the archive needs and does not bundle, and
+# check fails for each one a binary imports that is not shipped beside it
+# (for a wheel, vcruntime140.dll and vcruntime140_1.dll come with python.org's
+# CPython).
 
 import argparse
 import hashlib
@@ -256,16 +260,25 @@ def pe_imports(rocm_root, path):
     return sorted(set(re.findall(r'^\s*Name: (\S+)$', out, re.MULTILINE)))
 
 
+def is_vc_runtime_dll(name):
+    """A DLL of the Visual C++ Redistributable, which a clean Windows installation does not have."""
+    return re.fullmatch(r'(vcruntime|msvcp|concrt|vccorlib|vcomp|vcamp|mfc)\d+.*\.dll', name.lower()) is not None
+
+
 def is_windows_system_dll(name):
+    # The Visual C++ runtime and the GPU runtime are found in System32 only where the
+    # redistributable or the display driver installed them.
+    if is_vc_runtime_dll(name) or name.lower().startswith(('amdhip64', 'amd_comgr', 'hiprtc', 'rocm_')):
+        return False
     if name.lower().startswith(('api-ms-', 'ext-ms-')):
         return True
     return os.path.exists(os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', name))
 
 
 def windows_runtime_closure(exe, rocm_root):
-    """The ROCm DLLs the executable needs, as paths in <rocm>/bin."""
+    """The ROCm DLLs the executable needs, as paths in <rocm>/bin, and the Visual C++ runtime DLLs they import."""
     bin_dir = os.path.join(rocm_root, 'bin')
-    found, pending = {}, pe_imports(rocm_root, exe) + WINDOWS_RUNTIME_LOADED_DLLS
+    found, vc_runtime, pending = {}, set(), pe_imports(rocm_root, exe) + WINDOWS_RUNTIME_LOADED_DLLS
     while pending:
         name = pending.pop()
         if name.lower() in found:
@@ -275,9 +288,11 @@ def windows_runtime_closure(exe, rocm_root):
         if os.path.exists(path):
             found[name.lower()] = path
             pending += pe_imports(rocm_root, path)
+        elif is_vc_runtime_dll(name):
+            vc_runtime.add(name)
         elif not is_windows_system_dll(name):
             raise RuntimeError(f'{name} (needed by {exe} or its DLLs) is neither a system DLL nor in {bin_dir}')
-    return sorted(found.values())
+    return sorted(found.values()), sorted(vc_runtime, key=str.lower)
 
 
 def windows_license_folder(rocm_root, component, extra_licenses):
@@ -298,7 +313,10 @@ def cli_windows(args):
     os.makedirs(top)
     shutil.copy2(os.path.join(args.build_dir, CLI_TARGET), top)
     components = set()
-    for path in windows_runtime_closure(os.path.join(top, 'catboost.exe'), args.rocm_root):
+    dlls, vc_runtime = windows_runtime_closure(os.path.join(top, 'catboost.exe'), args.rocm_root)
+    if vc_runtime:
+        print(f'not bundled: the Visual C++ runtime ({", ".join(vc_runtime)})')
+    for path in dlls:
         shutil.copy2(path, top)
         print(f'bundled: {os.path.basename(path)}')
         for prefix, component in WINDOWS_LICENSE_COMPONENTS.items():
@@ -445,9 +463,14 @@ def check_windows(args):
                     low = imp.lower()
                     if is_wheel and (low.startswith('amdhip64') or re.fullmatch(r'python3\d*\.dll', low)):
                         continue
+                    # python.org CPython ships these two next to python.exe.
+                    if is_wheel and low in ('vcruntime140.dll', 'vcruntime140_1.dll'):
+                        continue
                     if not is_wheel and low in beside:
                         continue
-                    if low.startswith(('amdhip64', 'amd_comgr')) or not is_windows_system_dll(imp):
+                    if is_vc_runtime_dll(imp):
+                        errors.append(f'{label}: needs {imp} of the Visual C++ Redistributable, not shipped')
+                    elif not is_windows_system_dll(imp):
                         errors.append(f'{label}: needs {imp}, neither a system DLL nor shipped')
     for e in errors:
         print('FAIL ' + e)
