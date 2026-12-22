@@ -46,6 +46,10 @@ if (HAVE_HIP)
     # or ONNX) then see two std::memory_order etc. -> "ambiguous". Exclude MSVC's
     # C++ stdlib so only libcxxmsvc is used (the C UCRT headers are unaffected).
     string(APPEND CMAKE_HIP_FLAGS " /clang:-nostdinc++")
+    # ROCm 10.2 clang-cl applies /O2 to the host compile only and builds the
+    # device code at -O0. Ask for device optimization explicitly.
+    string(APPEND CMAKE_HIP_FLAGS_RELEASE " /clang:-Xarch_device /clang:-O3")
+    string(APPEND CMAKE_HIP_FLAGS_RELWITHDEBINFO " /clang:-Xarch_device /clang:-O3")
     # With several --offload-arch values, clang-cl gives the /Fo object name to
     # every per-target device compile, so each target overwrites the previous one
     # and the device link fails ("invalid cpu 'gfxNNNN' for subarch ...") or
