@@ -72,6 +72,8 @@ namespace NCatboostCuda {
             //                manager.WaitComplete();
 
             UpdateFeatureWeightsForBestSplits(FeaturesManager, TreeConfig.ModelSizeReg, catFeatureWeights);
+            // The weights are filled on the default stream and read by the score kernels on their own streams.
+            NCudaLib::GetCudaManager().WaitComplete();
 
             TBinarySplit bestSplit;
             {
