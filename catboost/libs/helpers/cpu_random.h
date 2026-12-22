@@ -20,7 +20,7 @@ public:
         }
     }
 
-    unsigned long NextUniformL() {
+    ui64 NextUniformL() {
         return Rng.GenRand64();
     }
 
