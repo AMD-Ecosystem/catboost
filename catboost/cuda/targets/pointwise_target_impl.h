@@ -131,7 +131,7 @@ namespace NCatboostCuda {
                         0,
                         nullptr,
                         stream);
-            weightedDer2.Copy(GetTarget().GetWeights());
+            weightedDer2.Copy(GetTarget().GetWeights(), stream);
         }
 
         void NewtonAt(const TConstVec& point,
